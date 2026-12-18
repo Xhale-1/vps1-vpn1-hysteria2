@@ -1,0 +1,19 @@
+name: vpn-hysteria2
+services:
+  xray:
+    build: .
+    pull_policy: never
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "0.0.0.0:${VPN_PORT:-443}:10443/udp"
+    volumes:
+      - ./server.json:/config.json:ro
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"

@@ -1,0 +1,41 @@
+name: VPS check
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Xhale-1/vps1-vpn1-hysteria2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check SSH, Docker and VPS prerequisites
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          bash ssh.sh 'bash -se' <<'REMOTE'
+          echo SSH_OK
+          test "$(uname -m)" = x86_64
+          docker info >/dev/null 2>&1
+          docker compose version
+          for tool in python3 curl tar openssl; do command -v "$tool" >/dev/null || { echo "Missing $tool"; exit 1; }; done
+          python3 --version
+          python3 - <<'PY'
+          import socket
+          for port in [443]:
+              with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                  try:
+                      sock.bind(("", port))
+                      print("udp", port, "available")
+                  except OSError as exc:
+                      print("udp", port, exc.strerror)
+          PY
+          REMOTE

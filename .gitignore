@@ -1,0 +1,13 @@
+*.key
+*.pem
+*.enc
+*.zip
+*.dat
+*.json
+*.uri
+__pycache__/
+xray
+*.new
+*.bak
+*.crt
+.env

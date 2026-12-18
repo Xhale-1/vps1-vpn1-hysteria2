@@ -1,0 +1,92 @@
+name: Deploy Hysteria 2
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Deploy or retrieve the existing encrypted profile
+        type: choice
+        options: [deploy, profile]
+        default: deploy
+      recipient:
+        description: Optional RSA-4096 public key (base64 PEM), required for profile
+        type: string
+        required: false
+
+permissions:
+  contents: read
+concurrency:
+  group: vpn-hysteria2
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Xhale-1/vps1-vpn1-hysteria2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate public encryption key and download verified Xray
+        env:
+          OPERATION: ${{ inputs.operation }}
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$RECIPIENT" ]]; then
+            printf '%s' "$RECIPIENT" | base64 -d > recipient.pem
+            openssl rsa -pubin -in recipient.pem -noout -text | grep -q '4096 bit'
+          elif [[ $OPERATION == profile ]]; then
+            echo "Profile export requires a public key" >&2
+            exit 1
+          fi
+          bash download.sh
+          python3 -m unittest -v
+      - name: Build on VPS and replace only vpn-hysteria2
+        if: inputs.operation == 'deploy'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tar czf - Dockerfile .dockerignore compose.yml server.py deploy.sh vpn.sh xray |
+            bash ssh.sh 'set -eu
+              umask 077
+              dir="$HOME/.local/share/vpn-hysteria2"
+              mkdir -p "$dir"
+              cd "$dir"
+              chmod 700 .
+              tar xzf -
+              bash deploy.sh'
+      - name: Read profile privately
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          bash ssh.sh 'cat "$HOME/.local/share/vpn-hysteria2/client.uri"' > "$RUNNER_TEMP/client.uri"
+      - name: Encrypt the profile
+        if: inputs.recipient != ''
+        run: |
+          openssl pkeyutl -encrypt -pubin -inkey recipient.pem \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 \
+            -in "$RUNNER_TEMP/client.uri" -out profile.enc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.recipient != ''
+        with:
+          name: encrypted-profile
+          path: profile.enc
+          if-no-files-found: error
+          retention-days: 1
+      - name: Test the actual tunnel from the runner
+        if: inputs.operation == 'deploy'
+        run: python3 verify.py "$RUNNER_TEMP/client.uri"
+      - name: Remove temporary profile
+        if: always()
+        run: rm -f "$RUNNER_TEMP/client.uri"

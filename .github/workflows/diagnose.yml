@@ -1,0 +1,60 @@
+name: Diagnose VPN
+on:
+  workflow_dispatch:
+    inputs:
+      client:
+        description: Xray version for the test client only
+        type: choice
+        options: [server, v26.10.31]
+        default: server
+      phone_test:
+        description: Count container UDP events for 60 seconds before automated tests
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Xhale-1/vps1-vpn1-hysteria2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Phone test (60 seconds, only aggregate UDP counters)
+        if: inputs.phone_test
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: bash ssh.sh 'python3 -' < traffic.py
+      - name: Fetch test client
+        env:
+          CLIENT: ${{ inputs.client }}
+        run: bash download.sh "$CLIENT"
+      - name: Check running container and test the saved URI from outside
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/client.uri"' EXIT
+          bash ssh.sh 'bash -se' <<'REMOTE'
+          cd "$HOME/.local/share/vpn-hysteria2"
+          docker inspect --format 'state={{.State.Status}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}' vpn-hysteria2-xray-1
+          docker compose -p vpn-hysteria2 exec -T xray /xray run -test -c /config.json >/dev/null
+          echo CONFIG_OK
+          for site in www.google.com api.ipify.org; do
+            curl -4 -s --max-time 10 -o /dev/null -w "VPS $site HTTP %{http_code}\n" "https://$site/" || echo "curl error $?"
+          done
+          REMOTE
+          bash ssh.sh 'cat "$HOME/.local/share/vpn-hysteria2/client.uri"' > "$RUNNER_TEMP/client.uri"
+          unset VPS_SSH_KEY VPS_KNOWN_HOSTS VPS_HOST VPS_USER
+          python3 -u diagnose.py "$RUNNER_TEMP/client.uri"
