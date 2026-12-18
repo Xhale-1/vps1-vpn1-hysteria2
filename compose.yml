@@ -9,8 +9,15 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+
+
+#    ports:
+#      - "0.0.0.0:${VPN_PORT:-443}:10443/udp"
     ports:
-      - "0.0.0.0:${VPN_PORT:-443}:10443/udp"
+      - "0.0.0.0:443:10443/udp"
+      - "[::]:443:10443/udp"
+
+
     volumes:
       - ./server.json:/config.json:ro
     logging:
